@@ -483,7 +483,7 @@ def _settle(b, tm):
 
 def _clv(b, g, snaps):
     """(closing price, CLV in probability points; + = you beat the close)."""
-    ko = pd.Timestamp(b.kickoff)
+    ko = pd.Timestamp(g.kickoff)          # the schedule's, not the log's: games get flexed after logging
     if b.instrument in ("kalshi_win", "kalshi_spread"):
         pre = [s for s in snaps if pd.Timestamp(s.fetched_at.iloc[0]) < ko
                and pd.Timestamp(s.fetched_at.iloc[0]) > pd.Timestamp(b.logged_at)]

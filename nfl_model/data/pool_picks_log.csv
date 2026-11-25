@@ -149,3 +149,16 @@ season,week,submitted_at,game,away,home,pool_line,mkt_line_at_submit,closing_lin
 2026,10,2026-11-19T15:26:07+00:00,SF @ DAL,SF,DAL,3.5,4.5,3.5,SF -3.5,away,True,1.0,0.5451,EDGE,True,SF -3.5,away,1.0,W,W,-6.0,,4.5,23.0,35.0,,,Action Network splits 2026-11-14T14:06,5.0,54.0,0.342
 2026,10,2026-11-19T15:26:07+00:00,PIT @ CIN,PIT,CIN,-3.5,-3.5,-4.5,CIN -3.5,home,False,0.0,0.5,coin flip,False,,,,L,W,20.0,,-3.5,66.0,60.0,,,Action Network splits 2026-11-14T14:06,-3.5,49.5,0.612
 2026,10,2026-11-19T15:26:07+00:00,LAC @ BAL,LAC,BAL,-4.5,-4.5,-4.5,BAL -4.5,home,False,0.0,0.5,coin flip,False,,,,W,L,-3.0,,-5.5,33.0,67.0,,,Action Network splits 2026-11-14T14:06,-4.0,43.5,0.637
+2026,11,2026-11-23T23:52:07+00:00,IND @ HOU,IND,HOU,-12.5,-12.5,-12.5,HOU -12.5,home,False,0.0,0.5,coin flip,False,,,,L,W,23.0,,-10.0,54.0,60.0,,,Action Network splits 2026-11-22T15:10,-7.5,45.5,0.758
+2026,11,2026-11-23T23:52:07+00:00,MIA @ BUF,MIA,BUF,-16.5,-16.5,-16.5,BUF -16.5,home,False,0.0,0.5,coin flip,False,,,,L,W,17.0,,-16.5,59.0,62.0,,,Action Network splits 2026-11-22T15:10,-18.0,44.0,0.917
+2026,11,2026-11-23T23:52:07+00:00,BAL @ CAR,BAL,CAR,-2.5,-3.0,-2.5,CAR -2.5,home,True,0.5,0.5339,slim,False,,,,W,L,2.0,,-1.5,49.0,46.0,,,Action Network splits 2026-11-22T15:10,-1.5,46.0,0.53
+2026,11,2026-11-23T23:52:07+00:00,NO @ CHI,NO,CHI,-11.5,-11.5,-11.5,CHI -11.5,home,False,0.0,0.5,coin flip,False,,,,W,L,8.0,,-9.5,53.0,52.0,,,Action Network splits 2026-11-22T15:10,-11.5,46.5,0.824
+2026,11,2026-11-23T23:52:07+00:00,TEN @ DAL,TEN,DAL,-8.5,-7.5,-7.5,TEN +8.5,away,True,1.0,0.5378,EDGE,True,TEN +8.5,away,1.0,L,L,21.0,,-7.5,29.0,31.0,,,Action Network splits 2026-11-22T15:10,-8.5,51.0,0.773
+2026,11,2026-11-23T23:52:07+00:00,TB @ DET,TB,DET,-6.5,-3.5,-3.5,TB +6.5,away,True,3.0,0.6101,EDGE,True,TB +6.5,away,3.0,L,L,10.0,,-3.5,82.0,79.0,,,Action Network splits 2026-11-22T15:10,-5.5,50.0,0.66
+2026,11,2026-11-23T23:52:07+00:00,ARI @ KC,ARI,KC,-16.5,-15.5,-15.5,ARI +16.5,away,False,1.0,0.5329,EDGE,True,KC -16.5,home,-1.0,W,L,27.0,,-14.5,34.0,36.0,,,Action Network splits 2026-11-22T15:10,-15.5,44.0,0.886
+2026,11,2026-11-23T23:52:07+00:00,JAX @ NYG,JAX,NYG,6.5,6.0,6.0,NYG +6.5,home,False,0.5,0.5248,slim,False,,,,L,W,5.0,,6.5,28.0,28.0,,,Action Network splits 2026-11-22T15:10,4.0,47.5,0.362
+2026,11,2026-11-23T23:52:07+00:00,NYJ @ LAC,NYJ,LAC,-3.5,-3.0,-3.0,NYJ +3.5,away,True,0.5,0.5339,slim,False,,,,W,W,-3.0,,-1.5,61.0,55.0,,,Action Network splits 2026-11-22T15:10,-3.5,44.0,0.615
+2026,11,2026-11-23T23:52:07+00:00,LV @ DEN,LV,DEN,-10.5,-10.5,-11.5,DEN -10.5,home,False,0.0,0.5,coin flip,False,,,,L,W,14.0,,-8.0,37.0,36.0,,,Action Network splits 2026-11-22T15:10,-14.5,41.0,0.878
+2026,11,2026-11-23T23:52:07+00:00,PIT @ PHI,PIT,PHI,4.5,3.5,3.5,PHI +4.5,home,True,1.0,0.5451,EDGE,True,PIT -4.5,away,-1.0,L,W,3.0,,4.5,16.0,15.0,,,Action Network splits 2026-11-22T15:10,-0.5,43.5,0.5
+2026,11,2026-11-23T23:52:07+00:00,MIN @ SF,MIN,SF,-3.5,-3.5,-4.5,SF -3.5,home,False,0.0,0.5,coin flip,False,,,,L,W,25.0,,-3.0,22.0,55.0,,,Action Network splits 2026-11-22T15:10,-6.5,47.0,0.7
+2026,11,2026-11-23T23:52:07+00:00,CIN @ WAS,CIN,WAS,6.5,6.0,6.0,WAS +6.5,home,False,0.5,0.5248,slim,True,CIN -6.5,away,-0.5,L,W,2.0,,6.5,18.0,26.0,,,Action Network splits 2026-11-22T15:10,3.5,50.0,0.387
