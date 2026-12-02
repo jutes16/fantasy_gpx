@@ -1,0 +1,12 @@
+# Python 3.11 (the conda env this repo runs in: neuron_mpi_arm64).
+# Versions are what that env had on 2026-12-02.
+numpy==2.4.2
+pandas==3.0.0
+scipy==1.17.0
+scikit-learn==1.8.0
+matplotlib==3.10.8
+openpyxl==3.1.5        # weekly_lines.xlsx
+requests==2.32.5
+cryptography==46.0.4   # Kalshi request signing
+tzdata==2025.3
+pytest==9.1.1

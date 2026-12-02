@@ -1,0 +1,10 @@
+# sportsdataverse box scores/schedules and ESPN odds responses
+# (re-fetch with games.py fetch / lines.py fetch)
+data/raw/
+
+# rewritten on every `upcoming` run (snapshots of the report are in data/raw/injuries/)
+data/injuries.csv
+data/nba_upcoming.csv
+
+# the calibration upcoming games use (the repo ignores *.json)
+!data/nba_lite_coefs.json
