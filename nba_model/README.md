@@ -83,6 +83,21 @@ Seasons are named by the year they end in, as in hoopR: 2025 = 2024-25.
   the even seasons (margin MAE 9.735 → 9.707; season-level on-court
   plus-minus 9.723), and the odd seasons agree (9.586 → 9.561). Fitting
   team net rating on team box rates instead over-credited rebounding bigs.
+- **Published ratings don't beat ours.** Tested against Basketball-
+  Reference BPM (`players.py bpm` matches its players to ESPN ids by name,
+  99.6% of minutes), using only each season's PRIOR-year BPM so nothing
+  leaks from the future:
+
+  | player ratings | even (fit) MAE | odd MAE | odd vs close |
+  |---|---|---|---|
+  | ours (box value, in season) | 9.707 | 9.561 | 10.280 |
+  | last season's BPM only | 9.738 | 9.584 | 10.309 |
+  | ours, shrunk toward last season's BPM | 9.707 | 9.560 | 10.278 |
+
+  Last season's BPM alone is worse: it can't see this season (injuries,
+  development, new roles). As a starting point for ours it adds nothing.
+  Ours stays the default; `PlayerRatings(..., source="bpm" | "box+bpm")`
+  runs the others.
 - **Player ratings** average a player's game values over the last two
   seasons (365-day half-life, minutes-weighted), shrunk by 400 minutes
   toward the level of new players (2.5 points below league average).

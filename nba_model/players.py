@@ -30,10 +30,14 @@ by his chance of playing on the injury report (injuries.py).
 
     python3 players.py fetch 2002-2027    player box scores (sportsdataverse)
     python3 players.py build              data/raw/player_games.csv.gz + weights
+    python3 players.py bpm                data/player_bpm.csv (Basketball-Reference
+                                          BPM by ESPN id, for source="bpm")
 """
 
 import os
+import re
 import subprocess
+import unicodedata
 import sys
 
 import numpy as np
@@ -54,6 +58,14 @@ DEFAULT_MINUTES = 12.0      # for a player with no recent games
 LOOKBACK = 2                # seasons of player history per fit
 VALUE_TARGET = "onoff"      # what box value is fit to: "onoff" or "on" (on-court +/-)
 SEASON_MIN = 500            # minutes for a player-season to enter the weight fit
+
+# Published ratings: Basketball-Reference's BPM, via the sumitrodatta
+# bball-reference-datasets mirror. Only each season's PRIOR-year BPM is used.
+BBREF = os.path.join(RAW, "bbref_advanced.csv")
+BBREF_URL = ("https://raw.githubusercontent.com/sumitrodatta/"
+             "bball-reference-datasets/master/Data/Advanced.csv")
+BPM_OUT = "data/player_bpm.csv"
+BPM_PRIOR_MIN = 500.0       # minutes of shrinkage for last season's BPM
 
 STATS = ["pts", "fga", "fta", "fg3m", "orb", "drb", "ast", "stl", "blk",
          "tov", "pf"]
@@ -146,11 +158,45 @@ def fit_weights(p, target=None):
     return w, b[-1]
 
 
+def _norm(name):
+    s = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode().lower()
+    s = re.sub(r"[.'\-]", "", s)
+    s = re.sub(r"\b(jr|sr|ii|iii|iv|v)\b", "", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def build_bpm():
+    """Basketball-Reference BPM per player-season, keyed by ESPN player id.
+    Players are matched by normalized name within a season (99.6% of
+    minutes), then each ESPN id takes the BBRef id it matched most often."""
+    if not os.path.exists(BBREF):
+        subprocess.run(["curl", "-sSLf", "-o", BBREF, BBREF_URL], check=True)
+    a = pd.read_csv(BBREF)
+    a = a[a.lg == "NBA"]
+    multi = a.team.str.match(r"^(TOT|\dTM)$")       # a traded player's season total
+    traded = a[multi].set_index(["season", "player_id"]).index
+    a = pd.concat([a[multi], a[~multi & ~a.set_index(["season", "player_id"]).index.isin(traded)]])
+    a["key"] = a.player.map(_norm)
+    a = a.drop_duplicates(["season", "key"], keep=False)       # same name, same season
+    p = pd.read_csv(OUT, usecols=["season", "season_type", "player", "name", "played"])
+    e = p[p.played & (p.season_type == 2)].groupby(["season", "player"]).name.last().reset_index()
+    e["key"] = e.name.map(_norm)
+    m = e.merge(a[["season", "key", "player_id"]], on=["season", "key"])
+    ids = m.groupby("player").player_id.agg(lambda x: x.mode().iloc[0])
+    out = (ids.rename("player_id").reset_index()
+           .merge(a[["player_id", "season", "mp", "bpm"]], on="player_id"))
+    out[["player", "season", "player_id", "mp", "bpm"]].to_csv(BPM_OUT, index=False)
+    print(f"wrote {BPM_OUT}: {len(out)} player-seasons, {out.player.nunique()} players")
+
+
 class PlayerRatings:
     """Player ratings, projected minutes and team availability adjustments,
     refitted at any point in time from player-games before it."""
 
-    def __init__(self, team_games, span, half_life_team):
+    def __init__(self, team_games, span, half_life_team, source="box"):
+        """source: "box" (our box value, the default), "bpm" (last season's
+        Basketball-Reference BPM only), or "box+bpm" (our box value, shrunk
+        toward last season's BPM instead of the league new-player level)."""
         p = pd.read_csv(OUT, usecols=["game_id", "season", "game_date", "player",
                                       "name", "team", "min", "played", "value"],
                         parse_dates=["game_date"])
@@ -165,6 +211,37 @@ class PlayerRatings:
         last = self.played.sort_values("clock").groupby("team").game_id.last()
         self.last_game = last.to_dict()
         self.new_delta = self._new_player_delta()
+        self.source = source
+        self.default = {}
+        if source != "box":
+            self._load_bpm()
+
+    def _load_bpm(self):
+        b = pd.read_csv(BPM_OUT).dropna(subset=["bpm"])
+        self.bpm = {s: g.set_index("player")[["mp", "bpm"]] for s, g in b.groupby("season")}
+        # players with no BPM the season before: their level (even seasons)
+        new = []
+        for s, g in b.groupby("season"):
+            if s % 2 == 0 and s <= LAST_DONE and s - 1 in self.bpm:
+                n = g[~g.player.isin(self.bpm[s - 1].index)]
+                new.append(np.average(n.bpm, weights=n.mp))
+        self.bpm_new = float(np.mean(new))
+        # BPM -> our box-value scale: our player-season value on BPM (even seasons)
+        v = self.played[self.played.value.notna()]
+        v = (v.assign(wv=v.value * v["min"]).groupby(["player", "season"])[["wv", "min"]].sum())
+        v["value"] = v.wv / v["min"]
+        j = v.reset_index().merge(b, on=["player", "season"])
+        j = j[(j.season % 2 == 0) & (j.season <= LAST_DONE) & (j.mp >= SEASON_MIN)]
+        X = np.column_stack([j.bpm, np.ones(len(j))])
+        sw = np.sqrt(j.mp.values)
+        self.bpm_scale = np.linalg.lstsq(X * sw[:, None], j.value.values * sw, rcond=None)[0]
+
+    def _prev_bpm(self, now):
+        """Last season's BPM, shrunk toward the new-player level."""
+        prev = self.bpm.get(int(now // self.span) - 1)
+        if prev is None:
+            return pd.Series(dtype=float)
+        return (prev.mp * prev.bpm + BPM_PRIOR_MIN * self.bpm_new) / (prev.mp + BPM_PRIOR_MIN)
 
     def _new_player_delta(self):
         """How far below the league level a player's first 500 minutes run,
@@ -187,8 +264,18 @@ class PlayerRatings:
         self.prior = lg + self.new_delta
         agg = pd.DataFrame({"player": q.player.values, "w": w,
                             "wv": w * q.value.values}).groupby("player").sum()
-        self.rating = ((agg.wv + PLAYER_PRIOR_MIN * self.prior)
-                       / (agg.w + PLAYER_PRIOR_MIN)).to_dict()
+        if self.source == "box":
+            self.rating = ((agg.wv + PLAYER_PRIOR_MIN * self.prior)
+                           / (agg.w + PLAYER_PRIOR_MIN)).to_dict()
+        elif self.source == "bpm":
+            self.prior = self.bpm_new
+            self.rating = self._prev_bpm(now).to_dict()
+        else:   # box+bpm: last season's BPM, on our scale, is the shrinkage target
+            a, b = self.bpm_scale
+            target = (a * self._prev_bpm(now) + b).reindex(agg.index).fillna(self.prior)
+            self.rating = ((agg.wv + PLAYER_PRIOR_MIN * target)
+                           / (agg.w + PLAYER_PRIOR_MIN)).to_dict()
+            self.default = (a * self._prev_bpm(now) + b).to_dict()
         # projected minutes: recent games played only (DNPs don't lower them)
         r = q[q.clock >= now - MINUTES_WINDOW]
         wm = np.exp(-(now - r.clock.values) / MINUTES_HALF_LIFE)
@@ -210,7 +297,8 @@ class PlayerRatings:
         self.baseline = (b.ws / b.w).to_dict()
 
     def get(self, player):
-        return self.rating.get(player, self.prior)
+        r = self.rating.get(player)
+        return r if r is not None else self.default.get(player, self.prior)
 
     def strength(self, players):
         """Minutes-weighted rating of `players`: a list (all play) or a dict
@@ -258,5 +346,7 @@ if __name__ == "__main__":
         fetch(parse_years(sys.argv[2]))
     elif sys.argv[1:2] == ["build"]:
         build()
+    elif sys.argv[1:2] == ["bpm"]:
+        build_bpm()
     else:
         raise SystemExit(__doc__)
