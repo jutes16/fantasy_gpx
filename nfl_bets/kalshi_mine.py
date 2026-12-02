@@ -44,7 +44,7 @@ from common import DATA, SEASON, canon, nflverse
 
 API = os.environ.get("KALSHI_API_BASE", "https://api.elections.kalshi.com/trade-api/v2")
 OUT = os.path.join(DATA, "my_kalshi.json")
-NFL = ("KXNFLGAME", "KXNFLSPREAD", "KXNFLTOTAL", "KXNFLWINS-", "KXNFLPLAYOFF-")
+NFL = ("KXNFLGAME", "KXNFLSPREAD", "KXNFLTOTAL", "KXNFLTEAMTOTAL", "KXNFLWINS-", "KXNFLPLAYOFF-")
 SEASON_SERIES = ("KXNFLWINS", "KXNFLPLAYOFF")       # season-long: no game, settle in January
 TO_KALSHI = {"JAX": "JAC"}                        # Kalshi's abbreviations, where they differ
 
@@ -118,6 +118,8 @@ def describe(ticker):
         k = int(num) - 0.5
         return code, "Kalshi spread", f"{team} wins by over {k:g}", f"{team} doesn't win by over {k:g}"
     k = int(num) - 0.5
+    if series == "KXNFLTEAMTOTAL":                  # KXNFLTEAMTOTAL-26NOV30CARTB-TB8: TB over 7.5 points
+        return code, "Kalshi team total", f"{team} over {k:g} points", f"{team} under {k:g} points"
     return code, "Kalshi total", f"over {k:g} points", f"under {k:g} points"
 
 

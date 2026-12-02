@@ -1,7 +1,7 @@
 """
 Kalshi NFL market data (public API, no key needed).
 
-    python3 kalshi.py 4            # snapshot every week-4 win / spread / total market
+    python3 kalshi.py 4            # snapshot every week-4 win / spread / total / team-total market
     python3 kalshi.py 4 --show     # ...and print the win + main spread markets
 
 Each run saves a timestamped snapshot to data/kalshi/<season>_wk<NN>_<UTC time>.csv,
@@ -12,6 +12,7 @@ Series used:
     KXNFLGAME    "<team> wins"                       (one market per team)
     KXNFLSPREAD  "<team> wins by over <strike>"      (a ladder of strikes per team)
     KXNFLTOTAL   "over <strike> points scored"
+    KXNFLTEAMTOTAL  "<team> over <strike> points scored"   (a ladder per team)
 
 Prices are dollars (0-1). Fees are NOT included here; see bets.py.
 """
@@ -29,7 +30,8 @@ import pandas as pd
 from common import SEASON, canon, schedule
 
 API = "https://api.elections.kalshi.com/trade-api/v2"
-SERIES = {"win": "KXNFLGAME", "spread": "KXNFLSPREAD", "total": "KXNFLTOTAL"}
+SERIES = {"win": "KXNFLGAME", "spread": "KXNFLSPREAD", "total": "KXNFLTOTAL",
+          "team_total": "KXNFLTEAMTOTAL"}
 SNAP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "kalshi")
 
 

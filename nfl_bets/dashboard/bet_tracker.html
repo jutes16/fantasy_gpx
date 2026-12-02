@@ -157,7 +157,7 @@
         </table>
       </div>
       <p class="bt-note" id="type-note-mine">Your bets, ticked on the Analysis tab, graded at your stake and, where you entered it, your price.</p>
-      <p class="bt-note" id="type-note-all" hidden>A paper test: nothing is bet. ELWAY = its recommended Kalshi or sportsbook bet per game. Prop picks = up to 15 a week where Sleeper's projection beats the market by 8+ points and the player's recent games and the matchup agree (no anytime TDs). EV-scaled stakes apply to ELWAY's bets (EV ÷ 0.15, capped 0.5–2u); props stay at 1u.</p>
+      <p class="bt-note" id="type-note-all" hidden>A paper test: nothing is bet. ELWAY = its recommended Kalshi or sportsbook bet per game; ELWAY totals (from week 12) = its recommended game or team total per game, a separate track. Prop picks = up to 15 a week where Sleeper's projection beats the market by 8+ points and the player's recent games and the matchup agree (no anytime TDs). EV-scaled stakes apply to ELWAY's bets (EV ÷ 0.15, capped 0.5–2u); props stay at 1u.</p>
     </article>
     <article class="bt-card" id="bets">
       <div class="bt-row">
@@ -240,7 +240,7 @@
         </span>
       </div>
       <p class="bt-note"><b>Prices as of <span data-source="games_week" data-field="as_of" data-row="0">—</span></b> (Kalshi asks then; sportsbook prices are nflverse's consensus line). Tick <b>Bet</b> on what you actually bet; add your stake and, if different, your price (Kalshi in cents, e.g. 38).</p>
-      <p class="bt-note">ELWAY's simulated margins priced against Kalshi and the sportsbooks. One recommended bet per game: the best EV. Scaled stake = EV ÷ 0.15, capped 0.5–2u. ELWAY has rated PHI above the market every week since week 4; those bets are tagged.</p>
+      <p class="bt-note">ELWAY's simulated margins priced against Kalshi and the sportsbooks. One recommended bet per game: the best EV. <b>Totals</b> are a separate track with their own ★ per game (Type: Kalshi total, Kalshi team total, Book total): ELWAY's projected points (its total, and each team's score for team totals) through the spread of points actually scored in past games with a similar closing number. ELWAY publishes no totals distribution, and through week 11 its totals ran slightly behind the closing total, so treat these as a test. An over is tagged <span class="bt-bad">injury</span> when a scoring team's starting QB is out. Scaled stake = EV ÷ 0.15, capped 0.5–2u. ELWAY has rated PHI above the market every week since week 4; those bets are tagged.</p>
       <p class="bt-note"><b>Injury check</b> (injuries.py, rerun each time the dashboard is rebuilt): a bet backing a side whose starting QB is Out/Doubtful, or that is missing 2+ more starters than its opponent, is tagged <span class="bt-bad">injury</span> and isn't recommended. ELWAY posts on Tuesday, before the injury reports, so these "edges" are mostly injuries the market has priced and ELWAY hasn't: such bets went 6–15 (−5.7u) through week 9. A recommendation it removed shows struck through as <span class="bt-bad">dropped: injury</span>. The report fills in Wednesday to Friday.</p>
       <div class="bt-scroll">
         <table class="bt-table" id="games-table" data-source="games_week" data-row-key="id">
@@ -505,10 +505,10 @@ window.bt = (() => {
 (() => {
   const { state, set, fmt } = window.bt;
   const bar = document.getElementById('f-type');
-  const GROUPS_ALL = [['', ['all']], ['ELWAY', ['elway', 'kalshi_win', 'book_ml', 'kalshi_spread', 'book_spread', 'pair']], ['Props', ['prop_pick']]];
+  const GROUPS_ALL = [['', ['all']], ['ELWAY', ['elway', 'kalshi_win', 'book_ml', 'kalshi_spread', 'book_spread', 'pair']], ['Totals', ['totals', 'kalshi_total', 'kalshi_team_total', 'book_total']], ['Props', ['prop_pick']]];
   const GROUPS_MINE = [['', ['mine', 'mine_kalshi', 'mine_book', 'mine_prop']]];
   const SHORT = { all: 'All recommended', mine: 'All my bets', mine_kalshi: 'Kalshi', mine_book: 'Sportsbooks', mine_prop: 'Props', elway: 'All', props: 'All', kalshi_win: 'Kalshi win', book_ml: 'Book moneyline', kalshi_spread: 'Kalshi spread',
-    book_spread: 'Book spread', pair: 'Win vs spread pair', prop_pick: 'Picks' };
+    book_spread: 'Book spread', pair: 'Win vs spread pair', totals: 'All', kalshi_total: 'Kalshi total', kalshi_team_total: 'Kalshi team total', book_total: 'Book total', prop_pick: 'Picks' };
   const key = () => `${state.type}|${state.view}|${state.stake}|${state.window}`;
   const draw = () => {
     const d = dash.data('summary');
@@ -641,7 +641,7 @@ window.bt = (() => {
   const tbl = document.getElementById('bet-table');
   const week = document.getElementById('b-week'), result = document.getElementById('b-result'), search = document.getElementById('b-search');
   const count = document.getElementById('b-count');
-  const groups = { all: ['kalshi_win', 'book_ml', 'kalshi_spread', 'book_spread', 'pair', 'prop_pick'], elway: ['kalshi_win', 'book_ml', 'kalshi_spread', 'book_spread', 'pair'], mine: ['mine_kalshi', 'mine_book', 'mine_prop'] };
+  const groups = { all: ['kalshi_win', 'book_ml', 'kalshi_spread', 'book_spread', 'pair', 'kalshi_total', 'kalshi_team_total', 'book_total', 'prop_pick'], elway: ['kalshi_win', 'book_ml', 'kalshi_spread', 'book_spread', 'pair'], totals: ['kalshi_total', 'kalshi_team_total', 'book_total'], mine: ['mine_kalshi', 'mine_book', 'mine_prop'] };
   let all = [];
   const shown = () => {
     const q = search.value.trim().toLowerCase();

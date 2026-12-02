@@ -68,6 +68,7 @@ def parse_elway(text):
         rows.append(dict(week=int(m["wk"]), home=canon(m["home"]), away=canon(m["away"]),
                          elway_line=float(sp) if re.match(NUM, sp) else 0.0,
                          elway_total=float(m["total"]),
+                         home_pts=float(m["hpts"]), away_pts=float(m["apts"]),
                          elway_home_wp=float(m["hwp"]) / 100))
     return pd.DataFrame(rows)
 
@@ -214,6 +215,60 @@ def HistoricalMargin(elway_line, home_wp):
     m = EmpiricalMargin(historical_dist((lo + hi) / 2), home_wp)
     m.kind = "hist"
     return m
+
+
+# ------------------------------------------------------------------ points model
+_HIST_PTS = {}
+
+
+def _points_history(first=2015, last=SEASON - 1):
+    """{'total': (closing totals, points scored), 'team': (implied team totals, team points)}
+    for every completed regular-season game; the implied team total is half the closing
+    total plus or minus half the closing spread. Cached per process."""
+    if (first, last) not in _HIST_PTS:
+        g = nflverse(refresh=False)
+        h = g[(g.game_type == "REG") & g.home_score.notna() & g.total_line.notna() & g.spread_line.notna()
+              & g.season.between(first, last)]
+        tl, sp = h.total_line.to_numpy(float), h.spread_line.to_numpy(float)     # spread > 0 = home favoured
+        hs, as_ = h.home_score.to_numpy().astype(int), h.away_score.to_numpy().astype(int)
+        _HIST_PTS[(first, last)] = dict(
+            total=(tl, hs + as_),
+            team=(np.concatenate([tl / 2 + sp / 2, tl / 2 - sp / 2]), np.concatenate([hs, as_])))
+    return _HIST_PTS[(first, last)]
+
+
+def historical_points(center, kind="total", bw=None):
+    """Distribution of points ({points: prob}) for a game total (kind='total') or one
+    team's score (kind='team') projected at `center`: the points actually scored in past
+    games whose closing number was near `center` (Gaussian kernel, bandwidth `bw`), so the
+    spikes (team scores of 3, 7, 10, 14, 17, 20, 24, ...) survive, then tilted so the mean
+    is exactly `center` -- the same method as historical_dist for margins."""
+    S, R = _points_history()[kind]
+    bw = bw or (1.5 if kind == "total" else 1.0)
+    ks = np.arange(0, 121)
+    w = np.exp(-0.5 * ((S - center) / bw) ** 2)
+    p = np.bincount(np.clip(R, ks[0], ks[-1]), weights=w, minlength=len(ks))
+    p = _tilt(ks, p / p.sum(), center)
+    return dict(zip(ks.tolist(), p))
+
+
+class Points:
+    """A points distribution (game total or one team's score): P(over k), P(under k), P(exactly k)."""
+
+    def __init__(self, dist):
+        d = pd.Series(dist, dtype=float).groupby(level=0).sum().sort_index()
+        self.dist = d / d.sum()
+        self.mean = float((self.dist.index * self.dist).sum())
+        self.sd = float(np.sqrt(((self.dist.index - self.mean) ** 2 * self.dist).sum()))
+
+    def p_over(self, k):
+        return float(self.dist[self.dist.index > k].sum())
+
+    def p_under(self, k):
+        return float(self.dist[self.dist.index < k].sum())
+
+    def p_exact(self, k):
+        return float(self.dist.get(k, 0.0)) if float(k).is_integer() else 0.0
 
 
 def dist_path(week, season=SEASON):

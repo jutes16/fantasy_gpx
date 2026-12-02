@@ -28,6 +28,8 @@ def test_describe_tickers():
                                                                  "DET doesn't win by over 6.5")
     assert km.describe("KXNFLGAME-26OCT25MIANYJ-MIA")[2] == "MIA to win"
     assert km.describe("KXNFLTOTAL-26OCT18CARPHI-43")[2:] == ("over 42.5 points", "under 42.5 points")
+    assert km.describe("KXNFLTEAMTOTAL-26NOV30CARTB-TB8")[1:] == ("Kalshi team total", "TB over 7.5 points",
+                                                                  "TB under 7.5 points")
 
 
 def test_positions_net_and_settle():

@@ -141,3 +141,74 @@ def test_book_offers_pick_from_every_book():
     assert sorted(ml["home"]) == [("A", 150), ("B", 165)]
     # away offers are converted to the away team's own number
     assert sorted(sp["away"]) == [("A", -3.0, -110), ("B", -2.5, -105)]
+
+
+# ------------------------------------------------------------------ totals
+@pytest.mark.parametrize("bet, points, pnl, result", [
+    (B(instrument="kalshi_total", side="yes", strike=44.5, cost=0.5), 45, 1.0, "W"),
+    (B(instrument="kalshi_total", side="no", strike=44.5, cost=0.5), 45, -1.0, "L"),
+    (B(instrument="kalshi_team_total", side="no", strike=20.5, cost=0.5), 20, 1.0, "W"),
+    (B(instrument="book_total", side="over", strike=44.0, cost=0.5), 44, 0.0, "P"),
+    (B(instrument="book_total", side="under", strike=44.5, cost=0.5), 41, 1.0, "W"),
+])
+def test_settle_totals(bet, points, pnl, result):
+    got = bets._settle(bet, points)
+    assert got[0] == pytest.approx(pnl)
+    assert got[1] == result
+
+
+@pytest.fixture
+def fake_points(monkeypatch):
+    """Synthetic history: totals ~ closing total + noise; team scores with spikes at 17, 20, 24."""
+    rng = np.random.default_rng(1)
+    tl = rng.choice(np.arange(36, 56, 0.5), 20000)
+    tot = np.clip(np.round(tl + rng.normal(0, 13, tl.size)), 0, None).astype(int)
+    imp = rng.choice(np.arange(14, 30, 0.5), 20000)
+    team = np.clip(np.round(imp + rng.normal(0, 9, imp.size)), 0, None).astype(int)
+    key = rng.random(imp.size) < 0.25
+    team[key] = rng.choice([17, 20, 24], key.sum())
+    monkeypatch.setitem(common._HIST_PTS, (2015, common.SEASON - 1), dict(total=(tl, tot), team=(imp, team)))
+
+
+def test_points_centred_and_keeps_spikes(fake_points):
+    T = common.Points(common.historical_points(46.5, "total"))
+    assert T.mean == pytest.approx(46.5, abs=0.05)
+    assert T.p_over(46.5) + T.p_under(46.5) == pytest.approx(1.0)
+    assert T.p_over(46.0) + T.p_under(46.0) + T.p_exact(46.0) == pytest.approx(1.0)
+    S = common.Points(common.historical_points(21.0, "team"))
+    assert S.mean == pytest.approx(21.0, abs=0.05)
+    assert S.p_exact(20) > 1.5 * S.p_exact(19)            # the spike at 20 survives
+    assert common.Points(common.historical_points(24.0, "team")).p_over(20.5) > S.p_over(20.5)
+
+
+def test_totals_priced_on_elway_points(fake_points):
+    r = pd.Series(dict(away="KC", home="BUF", elway_total=50.0, home_pts=27.0, away_pts=23.0,
+                       total_line=46.5, spread_line=3.0, over_odds=-110, under_odds=-110))
+    k = pd.DataFrame([
+        dict(kind="total", team=np.nan, strike=46.5, yes_bid=0.48, yes_ask=0.50, ticker="T47"),
+        dict(kind="total", team=np.nan, strike=55.5, yes_bid=0.20, yes_ask=0.22, ticker="T56"),   # beyond 3.5
+        dict(kind="team_total", team="BUF", strike=24.5, yes_bid=0.49, yes_ask=0.51, ticker="BUF25"),
+        dict(kind="team_total", team="KC", strike=21.5, yes_bid=0.40, yes_ask=0.50, ticker="KC22"),   # too wide
+    ])
+    out = pd.DataFrame(bets._totals(r, dict(game="KC @ BUF"), k))
+    assert set(out.ticker) == {"T47", "BUF25", "consensus"}
+    over = out[(out.instrument == "kalshi_total") & (out.side == "yes")].iloc[0]
+    assert over.p > 0.55 and over.ev > 0                    # ELWAY's 50 vs a 46.5 market
+    bk = out[out.instrument == "book_total"].set_index("side")
+    assert bk.at["over", "p"] + bk.at["under", "p"] == pytest.approx(1.0)
+    assert bk.at["over", "ev"] > 0 > bk.at["under", "ev"]
+    assert (out[out.instrument == "kalshi_team_total"].team == "BUF").all()
+
+
+def test_parse_elway_keeps_team_points():
+    e = parse_elway("4 CLE 20.1 50.63% PIT 19.9 48.89% -0.5 40")
+    assert e.iloc[0][["home_pts", "away_pts", "elway_total"]].tolist() == [20.1, 19.9, 40.0]
+
+
+def test_views_keep_sides_and_totals_batches_apart():
+    row = lambda batch, inst: dict(season=2026, week=12, game="KC @ BUF", batch=batch, instrument=inst,
+                                   logged_at=f"2026-11-2{batch}T00:00:00Z", kickoff="2026-11-27T01:20:00Z")
+    log = pd.DataFrame([row(1, "kalshi_win"), row(2, "kalshi_spread"), row(3, "kalshi_total")])
+    first, latest = bets.views(log)
+    assert sorted(first.instrument) == ["kalshi_total", "kalshi_win"]
+    assert sorted(latest.instrument) == ["kalshi_spread", "kalshi_total"]   # the totals batch doesn't hide the sides

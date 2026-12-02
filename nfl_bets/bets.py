@@ -12,6 +12,9 @@ Weekly:
     python3 bets.py sheet 4 --no-log      ...print only, log nothing
     python3 bets.py sheet 4 --export f    ...save the sheet to f instead of logging (the cloud;
                                           sync_data.py logs it via import_sheets)
+    python3 bets.py sheet 4 --only totals --force
+                                          ...log just one track (totals or sides), e.g. totals
+                                          added mid-week without re-logging the side bets
     python3 kalshi.py 4                   another snapshot right before kickoff
                                           (becomes the "close" for CLV)
     python3 bets.py grade 4               after the games
@@ -33,6 +36,15 @@ Instruments, all priced at what you could actually execute:
     book_spread     sportsbook spread at its posted odds
     pair            Kalshi win vs spread at the strike matching the book line:
                     buy $1 of one, sell $1 of the other, zero net outlay
+  totals, a separate track (their own recommended bet per game):
+    kalshi_total       YES (over) or NO (under) on "over k points scored", strikes
+                       within 3.5 of the book's total
+    kalshi_team_total  YES / NO on "<team> over k points", strikes within 3.5 of
+                       the team's implied total (half the book total +/- half the spread)
+    book_total         sportsbook over / under at nflverse's consensus total and odds
+  priced on ELWAY's projected points (its total and each team's score) through the
+  historical points shape (common.historical_points); ELWAY publishes no total
+  distribution, only the projection.
 EV is per $1 staked (for pairs, per $1 bought + $1 sold). Stakes are flat 1
 unit; sizing is your call. This is a test ledger, not advice -- ELWAY's edge
 over the market is unproven, and the margin model is an approximation.
@@ -46,15 +58,17 @@ import numpy as np
 import pandas as pd
 
 import kalshi
-from common import (DATA, SEASON, EmpiricalMargin, HistoricalMargin, american_to_decimal,
-                    buy_no, buy_yes, elway_path, kalshi_fee, load_dists, load_elway,
-                    parse_elway, schedule)
+from common import (DATA, SEASON, EmpiricalMargin, HistoricalMargin, Points, american_to_decimal,
+                    buy_no, buy_yes, elway_path, historical_points, kalshi_fee, load_dists,
+                    load_elway, parse_elway, schedule)
 
 LOG = os.path.join(DATA, "bet_log.csv")
 STRIKE_WINDOW = 3.5
 MAX_KALSHI_SPREAD = 0.04       # skip Kalshi quotes wider than 4c
 MIN_PRICE = 0.10               # skip contracts under 10c: the normal model's tails
                                # are least reliable exactly where they look richest
+SIDES = ("kalshi_win", "book_ml", "kalshi_spread", "book_spread", "pair")
+TOTALS = ("kalshi_total", "kalshi_team_total", "book_total")
 
 
 def sell_net(bid):
@@ -73,7 +87,8 @@ def price_week(week, fetch=True, books=None):
         raise SystemExit("no Kalshi snapshot -- run without --no-fetch")
     snap_time = snap.fetched_at.iloc[0]
 
-    g = sched.merge(el[["away", "home", "elway_line", "elway_home_wp"]], on=["away", "home"], how="left")
+    g = sched.merge(el[["away", "home", "elway_line", "elway_home_wp", "elway_total", "home_pts", "away_pts"]],
+                    on=["away", "home"], how="left")
     miss = g[g.elway_line.isna()]
     if len(miss):
         print("  no ELWAY projection for: " + ", ".join(f"{a} @ {h}" for a, h in zip(miss.away, miss.home)))
@@ -121,17 +136,7 @@ def price_week(week, fetch=True, books=None):
                & ((k.yes_ask - k.yes_bid) <= MAX_KALSHI_SPREAD)
                & ((k.strike - book_abs).abs() <= STRIKE_WINDOW)]
         for s in ks.itertuples():
-            p = M.p_team_by_over(s.team == r.home, s.strike)
-            if MIN_PRICE <= s.yes_ask < 0.99:
-                c = buy_yes(s.yes_ask)
-                bets.append(dict(base, instrument="kalshi_spread", team=s.team, side="yes",
-                                 strike=s.strike, price=s.yes_ask, cost=c, p=p, ev=p / c - 1,
-                                 ticker=s.ticker))
-            if 0.01 < s.yes_bid <= 1 - MIN_PRICE:
-                c = buy_no(s.yes_bid)
-                bets.append(dict(base, instrument="kalshi_spread", team=s.team, side="no",
-                                 strike=s.strike, price=1 - s.yes_bid, cost=c, p=1 - p,
-                                 ev=(1 - p) / c - 1, ticker=s.ticker))
+            bets += _ladder(base, "kalshi_spread", s.team, s, M.p_team_by_over(s.team == r.home, s.strike))
 
         # ---- sportsbook moneyline and spread: every book's offer when a
         # best-price snapshot is loaded (odds_api.py), else nflverse consensus.
@@ -163,12 +168,59 @@ def price_week(week, fetch=True, books=None):
         if pair:
             bets.append(dict(base, **pair))
 
+        # ---- totals (their own track): the game total and each team's points
+        bets += _totals(r, base, k)
+
         games.append(dict(game=label, kickoff=r.kickoff.astimezone(timezone.utc),
                           elway_line=r.elway_line, elway_home=M.home_wp,
                           kalshi_home=_mid(kw, r.home), book_home=_novig(r.home_moneyline, r.away_moneyline),
                           book_line=-r.spread_line if pd.notna(r.spread_line) else np.nan,
+                          elway_total=r.elway_total, book_total=r.total_line,
                           sd=M.sd, model=getattr(M, "kind", "dist")))
     return pd.DataFrame(bets), pd.DataFrame(games), sched
+
+
+def _ladder(base, instrument, team, s, p):
+    """YES at the ask and NO at 1 - bid on one Kalshi "over k" market, where liquid enough."""
+    out = []
+    if MIN_PRICE <= s.yes_ask < 0.99:
+        c = buy_yes(s.yes_ask)
+        out.append(dict(base, instrument=instrument, team=team, side="yes", strike=s.strike,
+                        price=s.yes_ask, cost=c, p=p, ev=p / c - 1, ticker=s.ticker))
+    if 0.01 < s.yes_bid <= 1 - MIN_PRICE:
+        c = buy_no(s.yes_bid)
+        out.append(dict(base, instrument=instrument, team=team, side="no", strike=s.strike,
+                        price=1 - s.yes_bid, cost=c, p=1 - p, ev=(1 - p) / c - 1, ticker=s.ticker))
+    return out
+
+
+def _totals(r, base, k):
+    """Game-total and team-total bets for one game, priced on ELWAY's projected points."""
+    if pd.isna(r.elway_total):
+        return []
+    out = []
+    T = Points(historical_points(r.elway_total, "total"))
+    book_tot = r.total_line if pd.notna(r.total_line) else r.elway_total
+    liquid = k[(k.yes_ask - k.yes_bid) <= MAX_KALSHI_SPREAD]
+    for s in liquid[(liquid.kind == "total") & ((liquid.strike - book_tot).abs() <= STRIKE_WINDOW)].itertuples():
+        out += _ladder(base, "kalshi_total", "", s, T.p_over(s.strike))
+    half = r.spread_line / 2 if pd.notna(r.spread_line) else 0.0           # nflverse: > 0 = home favoured
+    for team, pts, implied in ((r.home, r.home_pts, book_tot / 2 + half), (r.away, r.away_pts, book_tot / 2 - half)):
+        P = Points(historical_points(pts, "team"))
+        ladder = liquid[(liquid.kind == "team_total") & (liquid.team == team)
+                        & ((liquid.strike - implied).abs() <= STRIKE_WINDOW)]
+        for s in ladder.itertuples():
+            out += _ladder(base, "kalshi_team_total", team, s, P.p_over(s.strike))
+    if pd.notna(r.total_line):                       # sportsbook over / under: nflverse's consensus
+        for side, odds in (("over", r.over_odds), ("under", r.under_odds)):
+            if pd.isna(odds):
+                continue
+            d = american_to_decimal(odds)
+            p = T.p_over(r.total_line) if side == "over" else T.p_under(r.total_line)
+            push = T.p_exact(r.total_line)
+            out.append(dict(base, instrument="book_total", team="", side=side, strike=r.total_line,
+                            price=odds, cost=1 / d, p=p, ev=p * d + push - 1, ticker="consensus"))
+    return out
 
 
 def _book_offers(r, books):
@@ -262,10 +314,15 @@ def describe(b):
         return f"{b.team} {b.strike:+g} ({b.price:+.0f}){at}"
     if b.instrument == "pair":
         return f"{b.team} {b.side} (k={b.strike:g})"
+    if b.instrument in ("kalshi_total", "kalshi_team_total"):
+        who = f"{b.team} " if b.instrument == "kalshi_team_total" else ""
+        return f"{who}{'over' if b.side == 'yes' else 'under'} {b.strike:g}  {b.side.upper()} @ {b.price:.2f}"
+    if b.instrument == "book_total":
+        return f"{b.side} {b.strike:g} ({b.price:+.0f}){at}"
     return ""
 
 
-def sheet(week, min_ev=0.05, fetch=True, log=True, force=False, books=False, export=None):
+def sheet(week, min_ev=0.05, fetch=True, log=True, force=False, books=False, export=None, only=None):
     book_df = None
     if books:                       # best price across sportsbooks (odds_api.py)
         import odds_api
@@ -280,18 +337,19 @@ def sheet(week, min_ev=0.05, fetch=True, log=True, force=False, books=False, exp
           f"EV per $1; flag at EV >= {min_ev:.2f})")
     print("=" * 92)
     print(f"{'game':<12}{'kickoff (ET)':<14}{'ELWAY':>7}{'book':>6}  "
-          f"{'home win%: ELWAY':>16}{'Kalshi':>8}{'book':>7}{'sd':>6}  model")
+          f"{'home win%: ELWAY':>16}{'Kalshi':>8}{'book':>7}{'sd':>6}  model  {'total: ELWAY':>12}{'book':>6}")
     for r in games.sort_values("kickoff").itertuples():
         ko = r.kickoff.tz_convert("America/New_York").strftime("%a %H:%M")
         print(f"{r.game:<12}{ko:<14}{r.elway_line:>+7g}{r.book_line:>+6g}  "
-              f"{r.elway_home:>16.1%}{r.kalshi_home:>8.1%}{r.book_home:>7.1%}{r.sd:>6.1f}  {r.model}")
+              f"{r.elway_home:>16.1%}{r.kalshi_home:>8.1%}{r.book_home:>7.1%}{r.sd:>6.1f}  {r.model:<5}"
+              f"{r.elway_total:>14g}{r.book_total:>6g}")
 
     # best bet per game per instrument
     best = (bets.sort_values("ev", ascending=False)
             .groupby(["game", "instrument"], as_index=False).head(1))
     started = pd.to_datetime(best.kickoff) <= now
     print(f"\n{'BEST BET PER GAME AND INSTRUMENT':<40}  (* = EV >= {min_ev:.2f})")
-    for inst in ("kalshi_win", "book_ml", "kalshi_spread", "book_spread", "pair"):
+    for inst in SIDES + TOTALS:
         sub = best[best.instrument == inst].sort_values("ev", ascending=False)
         n = (sub.ev >= min_ev).sum()
         print(f"\n  {inst}  ({n} flagged)")
@@ -311,7 +369,7 @@ def sheet(week, min_ev=0.05, fetch=True, log=True, force=False, books=False, exp
 
     # one recommendation per game: the best EV across instruments (pairs excluded:
     # they are a relative-value test, not a directional bet)
-    direct = best[(best.instrument != "pair") & ~best.inj_flag]
+    direct = best[best.instrument.isin(SIDES[:-1]) & ~best.inj_flag]
     rec = direct.sort_values("ev", ascending=False).groupby("game").head(1)
     rec = rec[rec.ev >= min_ev].sort_values("ev", ascending=False)
     print("\n" + "-" * 92)
@@ -319,10 +377,21 @@ def sheet(week, min_ev=0.05, fetch=True, log=True, force=False, books=False, exp
           f"ELWAY expects {rec.ev.sum():+.2f} units")
     for b in rec.itertuples():
         print(f"   {b.game:<12}{b.instrument:<14}{describe(b):<34} EV {b.ev:+.3f}")
-    print("   Caveat: ELWAY vs the market is unproven; stakes are 1 unit, flat.")
+    # totals are their own track: one per game, beside (not instead of) the side bet
+    tot = best[best.instrument.isin(TOTALS) & ~best.inj_flag]
+    rec_t = tot.sort_values("ev", ascending=False).groupby("game").head(1)
+    rec_t = rec_t[rec_t.ev >= min_ev].sort_values("ev", ascending=False)
+    print(f"\nRECOMMENDED TOTALS (best total per game, EV >= {min_ev:.2f}): {len(rec_t)} bets, "
+          f"ELWAY expects {rec_t.ev.sum():+.2f} units")
+    for b in rec_t.itertuples():
+        print(f"   {b.game:<12}{b.instrument:<18}{describe(b):<34} EV {b.ev:+.3f}")
+    print("   Caveat: ELWAY vs the market is unproven (its totals ran slightly behind the closing"
+          " total through week 11); stakes are 1 unit, flat.")
 
     flagged = best[best.ev >= min_ev].copy()
-    flagged["recommended"] = flagged.index.isin(rec.index)
+    flagged["recommended"] = flagged.index.isin(rec.index) | flagged.index.isin(rec_t.index)
+    if only:                        # log one track (e.g. totals added mid-week, without re-logging the sides)
+        flagged = flagged[flagged.instrument.isin(TOTALS if only == "totals" else SIDES)]
     if export:                      # the cloud: save the sheet for the laptop's log (import_sheets)
         flagged = flagged[pd.to_datetime(flagged.kickoff) > now].assign(
             elway_fp=elway_fingerprint(week), logged_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
@@ -418,13 +487,14 @@ def views(log):
         return log, log
     if "batch" not in log:
         log = log.assign(batch=1)
-    log = log.assign(batch=log.batch.fillna(1).astype(int))
-    key = ["season", "week", "game"]
+    log = log.assign(batch=log.batch.fillna(1).astype(int),
+                     track=np.where(log.instrument.isin(TOTALS), "totals", "sides"))
+    key = ["season", "week", "game", "track"]          # sides and totals keep their own batches
     b = log.groupby(key).batch
     first = log[log.batch == b.transform("min")]
     pre = log[pd.to_datetime(log.logged_at) < pd.to_datetime(log.kickoff)]
     latest = pre[pre.batch == pre.groupby(key).batch.transform("max")]
-    return first, latest
+    return first.drop(columns="track"), latest.drop(columns="track")
 
 
 # ------------------------------------------------------------------ grading
@@ -445,7 +515,11 @@ def grade(week):
         g = sched.loc[(b.away, b.home)]
         if pd.isna(g.result):
             continue
-        tm = g.result if b.team == b.home else -g.result          # team's margin
+        if b.instrument in TOTALS:                                 # points that count for the bet
+            tm = (g.home_score + g.away_score if b.instrument != "kalshi_team_total"
+                  else g.home_score if b.team == b.home else g.away_score)
+        else:
+            tm = g.result if b.team == b.home else -g.result      # team's margin
         pnl, res = _settle(b, tm)
         log.at[i, "pnl"], log.at[i, "result"] = pnl, res
         log.at[i, "close_price"], log.at[i, "clv"] = _clv(b, g, snaps)
@@ -469,6 +543,13 @@ def _settle(b, tm):
         if c == 0:
             return 0.0, "P"
         won = c > 0
+    elif inst in ("kalshi_total", "kalshi_team_total"):          # tm = points scored
+        over = tm > b.strike
+        won = over if b.side == "yes" else not over
+    elif inst == "book_total":
+        if tm == b.strike:
+            return 0.0, "P"
+        won = (tm > b.strike) == (b.side == "over")
     elif inst == "pair":
         if b.side.startswith("buy win"):          # team = dog; covers = dog margin > -k
             pnl = b.n_buy * (tm > 0) - b.n_sell * (tm > -b.strike)
@@ -484,7 +565,7 @@ def _settle(b, tm):
 def _clv(b, g, snaps):
     """(closing price, CLV in probability points; + = you beat the close)."""
     ko = pd.Timestamp(g.kickoff)          # the schedule's, not the log's: games get flexed after logging
-    if b.instrument in ("kalshi_win", "kalshi_spread"):
+    if b.instrument in ("kalshi_win", "kalshi_spread", "kalshi_total", "kalshi_team_total"):
         pre = [s for s in snaps if pd.Timestamp(s.fetched_at.iloc[0]) < ko
                and pd.Timestamp(s.fetched_at.iloc[0]) > pd.Timestamp(b.logged_at)]
         if not pre:
@@ -566,18 +647,28 @@ def report(weeks=None, without=None):
     print("FIRST LOG (each game as first logged)")
     print(f"{'':<52}{'EV-scaled stakes':>26}")
     print(f"{'instrument':<15}{'bets':>5}{'W-L':>8}{'ELWAY exp':>11}{'P&L':>8}{'ROI':>8}{'CLV':>8}{'P&L':>10}{'ROI':>8}")
-    for inst in ("kalshi_win", "book_ml", "kalshi_spread", "book_spread", "pair"):
+    for inst in SIDES:
         line(inst, first[first.instrument == inst])
     print("-" * 84)
-    line("RECOMMENDED", rec(first))
-    flags = _report_injury_flags(rec(first))
+    sides = lambda d: d[~d.instrument.isin(TOTALS)]
+    line("RECOMMENDED", rec(sides(first)))
+    flags = _report_injury_flags(rec(sides(first)))
     if flags is not None:
         line("  injury flag", flags[flags.inj_flag])
         line("  no flag", flags[~flags.inj_flag])
+    totals = first[first.instrument.isin(TOTALS)]
+    if len(totals):
+        print("\nTOTALS (their own track: one recommended per game, beside the side bet)")
+        for inst in TOTALS:
+            line(inst, totals[totals.instrument == inst])
+        print("-" * 84)
+        line("RECOMMENDED", rec(totals))
     if len(latest) and not latest.index.equals(first.index):
         print("\nLATEST LOG (each game as last logged before kickoff)")
-        line("RECOMMENDED", rec(latest))
-        sig = lambda d: rec(d).set_index(["season", "week", "game"])[["instrument", "team", "side", "strike"]]
+        line("RECOMMENDED", rec(sides(latest)))
+        if latest.instrument.isin(TOTALS).any():
+            line("  totals", rec(latest[latest.instrument.isin(TOTALS)]))
+        sig = lambda d: rec(sides(d)).set_index(["season", "week", "game"])[["instrument", "team", "side", "strike"]]
         a, b = sig(first), sig(latest)
         both = a.index.intersection(b.index)
         changed = int((a.loc[both].fillna("-") != b.loc[both].fillna("-")).any(axis=1).sum()
@@ -619,7 +710,8 @@ if __name__ == "__main__":
     opt = lambda k, d: float(a[a.index(k) + 1]) if k in a else d
     if cmd == "sheet":
         sheet(int(a[1]), min_ev=opt("--min-ev", 0.05), fetch="--no-fetch" not in a, log="--no-log" not in a,
-              force="--force" in a, books="--books" in a, export=a[a.index("--export") + 1] if "--export" in a else None)
+              force="--force" in a, books="--books" in a, export=a[a.index("--export") + 1] if "--export" in a else None,
+              only=a[a.index("--only") + 1] if "--only" in a else None)
     elif cmd == "grade":
         grade(int(a[1]))
     elif cmd == "report":

@@ -28,12 +28,15 @@ from common import DATA, SEASON, american_to_decimal, buy_yes, canon
 OUT = os.path.join(DATA, "dashboard_hq")
 TYPE_NAMES = {"kalshi_win": "Kalshi win", "book_ml": "Book moneyline", "kalshi_spread": "Kalshi spread",
               "book_spread": "Book spread", "pair": "Win vs spread pair",
+              "kalshi_total": "Kalshi total", "kalshi_team_total": "Kalshi team total", "book_total": "Book total",
               "prop_pick": "Prop pick",
               "mine_kalshi": "Kalshi account", "mine_book": "Sportsbooks", "mine_prop": "Props"}
-RECOMMENDED = ["kalshi_win", "book_ml", "kalshi_spread", "book_spread", "pair", "prop_pick"]
+RECOMMENDED = list(bets.SIDES) + list(bets.TOTALS) + ["prop_pick"]
 MINE = ["mine_kalshi", "mine_book", "mine_prop"]          # your own bets, by where you placed them
-FILTERS = {"all": RECOMMENDED, "elway": RECOMMENDED[:5], "mine": MINE, **{k: [k] for k in TYPE_NAMES}}
-FILTER_NAMES = {"all": "All recommended", "elway": "All ELWAY game bets", "mine": "My bets", **TYPE_NAMES}
+FILTERS = {"all": RECOMMENDED, "elway": list(bets.SIDES), "totals": list(bets.TOTALS), "mine": MINE,
+           **{k: [k] for k in TYPE_NAMES}}
+FILTER_NAMES = {"all": "All recommended", "elway": "All ELWAY game bets", "totals": "All ELWAY totals",
+                "mine": "My bets", **TYPE_NAMES}
 MY_BETS = os.path.join(DATA, "my_bets.json")
 KALSHI_MINE = os.path.join(DATA, "my_kalshi.json")    # your real Kalshi bets, from kalshi_mine.py (git-ignored)   # the dashboard's "Bet" ticks, exported by Claude (git-ignored)
 STAT_LABEL = {"player_pass_yds": "Pass Yds", "player_pass_tds": "Pass TDs", "player_rush_yds": "Rush Yds",
@@ -61,6 +64,18 @@ def _num(v, nd=3):
     return None if v is None or pd.isna(v) else round(float(v), nd)
 
 
+def game_bet_text(x):
+    """'IND to win', 'TB by over 5.5', 'Over 41.5', 'IND over 20.5 pts', ... for a logged ELWAY bet."""
+    strike = "" if pd.isna(x.strike) else f" {x.strike:g}"
+    if x.instrument == "kalshi_total":
+        return f"{'Over' if x.side == 'yes' else 'Under'}{strike}"
+    if x.instrument == "kalshi_team_total":
+        return f"{x.team} {'over' if x.side == 'yes' else 'under'}{strike} pts"
+    if x.instrument == "book_total":
+        return f"{str(x.side).capitalize()}{strike}"
+    return None
+
+
 def elway_bets():
     log = pd.read_csv(bets.LOG)
     log = log[log.season == SEASON]
@@ -75,9 +90,10 @@ def elway_bets():
                 "no": f"not by over{strike}"}.get(x.side, x.side)
         if x.instrument in ("book_spread", "kalshi_spread") and x.side not in ("yes", "no"):
             what = f"{x.side}{strike}"
-        rows.append(dict(id=f"E|{int(x.week)}|{x.game}", source="ELWAY", type=x.instrument,
+        tot = x.instrument in bets.TOTALS           # its own track: a second bet on the game
+        rows.append(dict(id=f"E|{int(x.week)}|{x.game}" + ("|total" if tot else ""), source="ELWAY", type=x.instrument,
                          type_name=TYPE_NAMES.get(x.instrument, x.instrument), week=int(x.week), game=x.game,
-                         bet=f"{x.team} {what}", price=_price_label(x.price), ev=_num(x.ev),
+                         bet=game_bet_text(x) or f"{x.team} {what}", price=_price_label(x.price), ev=_num(x.ev),
                          stake=1.0, stake_scaled=round(k, 2), result=res,
                          pnl=_num(x.pnl, 2), scaled_pnl=None if pd.isna(x.pnl) else round(float(x.pnl) * k, 2),
                          clv_cents=None if pd.isna(x.clv) else round(float(x.clv) * 100, 2),
@@ -167,7 +183,7 @@ def my_bets():
             if hit.empty:
                 continue
             x = hit.iloc[-1]
-            label, units, ev, res, price, game = m.get("label") or f"{x.team} {x.instrument}", x.pnl, x.ev, x.result, x.price, x.game
+            label, units, ev, res, price, game = m.get("label") or game_bet_text(x) or f"{x.team} {x.instrument}", x.pnl, x.ev, x.result, x.price, x.game
         res = RESULT.get(res, "open") if isinstance(res, str) else "open"
         taken = (m.get("price_taken") or "").strip()
         kalshi = m["kind"] == "game" and str(m.get("book") or "").startswith("KX")
@@ -377,7 +393,7 @@ def games_week(week):
             what = "moneyline"
         rows.append(dict(id=f"{x.game}|{x.instrument}|{x.team}|{x.side}|{'' if pd.isna(x.strike) else x.strike}",
                          week=int(week), as_of=x.logged_at, game=x.game, kickoff=x.kickoff, type=x.instrument, type_name=TYPE_NAMES.get(x.instrument, x.instrument),
-                         bet=f"{x.team} {what}", price=_price_label(x.price), where=None if pd.isna(x.ticker) else str(x.ticker),
+                         total=x.instrument in bets.TOTALS, bet=game_bet_text(x) or f"{x.team} {what}", price=_price_label(x.price), where=None if pd.isna(x.ticker) else str(x.ticker),
                          venue="Kalshi" if str(x.instrument).startswith("kalshi") or x.instrument == "pair" else "Sportsbook",
                          elway_p=_num(x.p), cost=_num(x.cost), ev=_num(x.ev),
                          stake_scaled=round(float(bets.scaled_stake(x.ev)), 2),

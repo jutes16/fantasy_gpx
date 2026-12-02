@@ -48,7 +48,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from common import DATA, SEASON, american_to_decimal, kalshi_fee
+from common import DATA, SEASON, american_to_decimal, kalshi_fee, schedule
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "nfl_fantasy"))
@@ -450,11 +450,16 @@ def grade(week, season=SEASON):
     wk = log.week == week
     if not wk.any():
         raise SystemExit(f"nothing logged for week {week}")
+    sched = schedule(season, week)
+    final = set(f"{a} @ {h}" for a, h, res in zip(sched.away, sched.home, sched.result) if pd.notna(res))
     box = box_scores(week, season)
     teams = box.set_index(["key", "team"])
     by_key = box.drop_duplicates("key", keep=False).set_index("key")   # unambiguous names
     for i in log.index[wk]:
         r = log.loc[i]
+        if r.game not in final:                 # not played yet: ungraded, not void
+            log.loc[i, ["actual", "result", "units"]] = [None, None, None]
+            continue
         b = teams.loc[(r.key, r.team)] if (r.key, r.team) in teams.index else \
             (by_key.loc[r.key] if r.key in by_key.index else None)
         if isinstance(b, pd.DataFrame):
@@ -468,7 +473,8 @@ def grade(week, season=SEASON):
         log.loc[i, ["actual", "result", "units"]] = [a, res, round(u, 4)]
     log.to_csv(LOG, index=False)
     g = log[wk]
-    print(f"week {week}: graded {(g.result != 'void').sum()} sides, {(g.result == 'void').sum()} void")
+    print(f"week {week}: graded {g.result.isin(['win', 'loss', 'push']).sum()} sides, {(g.result == 'void').sum()} void, "
+          f"{g.result.isna().sum()} waiting on their game")
     report(log[wk], title=f"WEEK {week}")
 
 

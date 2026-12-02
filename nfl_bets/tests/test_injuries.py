@@ -56,3 +56,16 @@ def test_backs_and_flag_bets():
 def test_empty_report():
     assert injuries.team_report(9, data=_data()).empty
     assert injuries.check("BAL", "KC", injuries.team_report(9, data=_data())) == (False, "")
+
+
+def test_totals_flag_only_overs_with_a_qb_out():
+    bets = pd.DataFrame([
+        dict(instrument="kalshi_total", team="", side="yes", home="BAL", away="KC"),          # over, BAL QB out
+        dict(instrument="book_total", team="", side="under", home="BAL", away="KC"),          # unders never
+        dict(instrument="kalshi_team_total", team="KC", side="yes", home="BAL", away="KC"),   # KC's QB is fine
+        dict(instrument="kalshi_team_total", team="BAL", side="yes", home="BAL", away="KC"),
+        dict(instrument="book_total", team="", side="over", home="DEN", away="LV"),           # starters, not a QB
+    ])
+    out = injuries.flag_bets(bets, 3, data=_data())
+    assert list(out.inj_flag) == [True, False, False, True, False]
+    assert "BAL QB out" in out.inj_note.iloc[0]

@@ -13,6 +13,9 @@ ELWAY's per starting QB out and 0.3 per other starter.
 A side is FLAGGED when, on nflverse's injury report for that week:
   - its starting QB is Out or Doubtful (and the opponent's isn't), or
   - it has STARTER_GAP or more starters Out/Doubtful than its opponent.
+Totals (game and team): an OVER is flagged when the starting QB of a team whose
+points count is Out or Doubtful (either team for a game total); unders aren't
+(an injury the market has priced pushes ELWAY's stale projection toward the over).
 A starter is a player who averaged STARTER_SHARE+ of his side's snaps
 (offense or defense) in the team's earlier games this season. Questionable
 players don't count. The report fills in Wednesday through Friday, so the
@@ -101,6 +104,18 @@ def backs(b):
     return b["team"]
 
 
+TOTALS = ("kalshi_total", "kalshi_team_total", "book_total")
+
+
+def check_total(b, rep):
+    """(flagged, note) for a game or team total: an over whose scoring team's QB is out."""
+    if b["side"] not in ("yes", "over"):
+        return False, ""
+    teams = [b["team"]] if b["instrument"] == "kalshi_team_total" else [b["away"], b["home"]]
+    out = [f"{t} QB out ({r.qb})" for t in teams for r in rep[(rep.team == t) & rep.qb_out].itertuples()]
+    return bool(out), "; ".join(out)
+
+
 def flag_bets(bets, week, season=SEASON, data=None, refresh=True):
     """Add inj_flag / inj_note to a frame of bets (needs team, side, instrument, home, away)."""
     rep = team_report(week, season, data, refresh)
@@ -109,6 +124,9 @@ def flag_bets(bets, week, season=SEASON, data=None, refresh=True):
     for _, b in out.iterrows():
         if b["instrument"] == "pair":
             res.append((False, ""))
+            continue
+        if b["instrument"] in TOTALS:
+            res.append(check_total(b, rep))
             continue
         t = backs(b)
         res.append(check(t, b["away"] if t == b["home"] else b["home"], rep))
